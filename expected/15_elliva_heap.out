@@ -1,0 +1,409 @@
+\set VERBOSITY terse
+SET datestyle = 'ISO, YMD';
+-- encrypted table: every column of every type
+CREATE TABLE eh (id int PRIMARY KEY, a int8, f float8, n numeric, s text, v varchar(20), b bool,
+  u uuid, d date, ts timestamp, j jsonb, by bytea, arr int[], ip inet, big text) USING elliva_heap;
+\d eh
+                           Table "public.eh"
+ Column |            Type             | Collation | Nullable | Default 
+--------+-----------------------------+-----------+----------+---------
+ id     | integer                     |           | not null | 
+ a      | bigint                      |           |          | 
+ f      | double precision            |           |          | 
+ n      | numeric                     |           |          | 
+ s      | text                        |           |          | 
+ v      | character varying(20)       |           |          | 
+ b      | boolean                     |           |          | 
+ u      | uuid                        |           |          | 
+ d      | date                        |           |          | 
+ ts     | timestamp without time zone |           |          | 
+ j      | jsonb                       |           |          | 
+ by     | bytea                       |           |          | 
+ arr    | integer[]                   |           |          | 
+ ip     | inet                        |           |          | 
+ big    | text                        |           |          | 
+Indexes:
+    "eh_pkey" PRIMARY KEY, elliva_btree (id)
+
+INSERT INTO eh SELECT g, g*1000, g/4.0, g*1.5, 's'||g, 'v'||g, g%2=0,
+  md5(g::text)::uuid, date '2024-01-01'+g, timestamp '2024-01-01'+g*interval '1h',
+  jsonb_build_object('k', g), decode(md5(g::text),'hex'), ARRAY[g,g+1], ('10.0.0.'||(g%250))::inet,
+  CASE WHEN g % 100 = 0 THEN (SELECT string_agg(md5(i::text || g), '') FROM generate_series(1, 300) i) END
+  FROM generate_series(1,2000) g;
+INSERT INTO eh (id) VALUES (5000);
+SELECT count(*), sum(a), count(big), sum(length(big)) FROM eh;
+ count |    sum     | count |  sum   
+-------+------------+-------+--------
+  2001 | 2001000000 |    20 | 192000
+(1 row)
+
+SELECT id, a, f, n, s, v, b, d, ts, j, by, arr, ip FROM eh WHERE id IN (7, 5000) ORDER BY id;
+  id  |  a   |  f   |  n   | s  | v  | b |     d      |         ts          |    j     |                 by                 |  arr  |    ip    
+------+------+------+------+----+----+---+------------+---------------------+----------+------------------------------------+-------+----------
+    7 | 7000 | 1.75 | 10.5 | s7 | v7 | f | 2024-01-08 | 2024-01-01 07:00:00 | {"k": 7} | \x8f14e45fceea167a5a36dedd4bea2543 | {7,8} | 10.0.0.7
+ 5000 |      |      |      |    |    |   |            |                     |          |                                    |       | 
+(2 rows)
+
+-- indexes become elliva_btree
+CREATE INDEX eh_a ON eh (a);
+CREATE INDEX eh_s ON eh (s);
+CREATE INDEX eh_multi ON eh (b, d DESC);
+CREATE INDEX eh_lower ON eh (lower(s)) WHERE id < 1000;
+CREATE INDEX eh_hash ON eh USING hash (u);
+SELECT * FROM elliva_tde_heap_tables() WHERE table_name = 'eh'::regclass;
+ table_name | index_name |  index_type  | keys_encrypted 
+------------+------------+--------------+----------------
+ eh         | eh_pkey    | elliva_btree | t
+ eh         | eh_a       | elliva_btree | t
+ eh         | eh_s       | elliva_btree | t
+ eh         | eh_multi   | elliva_btree | t
+ eh         | eh_lower   | elliva_btree | t
+ eh         | eh_hash    | hash         | t
+(6 rows)
+
+SET enable_seqscan = off;
+SELECT id FROM eh WHERE a = 7000;
+ id 
+----
+  7
+(1 row)
+
+SELECT id FROM eh WHERE a = 7000::int4;
+ id 
+----
+  7
+(1 row)
+
+SELECT count(*) FROM eh WHERE a BETWEEN 100000 AND 200000;
+ count 
+-------
+   101
+(1 row)
+
+SELECT id FROM eh WHERE s = 's1234';
+  id  
+------
+ 1234
+(1 row)
+
+SELECT count(*) FROM eh WHERE s > 's1990' AND s < 's1999';
+ count 
+-------
+     8
+(1 row)
+
+SELECT count(*) FROM eh WHERE b AND d >= date '2029-01-01';
+ count 
+-------
+    87
+(1 row)
+
+SELECT count(*) FROM eh WHERE d > '2024-02-01' AND b;
+ count 
+-------
+   985
+(1 row)
+
+SELECT count(*) FROM eh WHERE b IS NULL;
+ count 
+-------
+     1
+(1 row)
+
+SELECT id FROM eh WHERE lower(s) = 's77' AND id < 1000;
+ id 
+----
+ 77
+(1 row)
+
+SELECT id FROM eh WHERE u = md5('99')::uuid;
+ id 
+----
+ 99
+(1 row)
+
+SELECT id FROM eh WHERE id IN (3, 77, 1500) ORDER BY id;
+  id  
+------
+    3
+   77
+ 1500
+(3 rows)
+
+SELECT count(*) FROM eh WHERE id > 10 AND id > 1990;
+ count 
+-------
+    11
+(1 row)
+
+SELECT count(*) FROM eh WHERE id >= 1 AND id < 3 AND id <= 100;
+ count 
+-------
+     2
+(1 row)
+
+SELECT max(id), min(id) FROM eh;
+ max  | min 
+------+-----
+ 5000 |   1
+(1 row)
+
+SELECT id FROM eh WHERE d = timestamp '2024-01-11';
+ id 
+----
+ 10
+(1 row)
+
+EXPLAIN (costs off) SELECT id FROM eh WHERE id = 42;
+           QUERY PLAN           
+--------------------------------
+ Index Scan using eh_pkey on eh
+   Index Cond: (id = 42)
+(2 rows)
+
+RESET enable_seqscan;
+-- writes
+UPDATE eh SET s = 'changed', a = -1 WHERE id = 10;
+SET enable_seqscan = off;
+SELECT id, s FROM eh WHERE a = -1;
+ id |    s    
+----+---------
+ 10 | changed
+(1 row)
+
+SELECT id FROM eh WHERE s = 's10';
+ id 
+----
+(0 rows)
+
+RESET enable_seqscan;
+INSERT INTO eh (id, s) VALUES (10, 'dup');
+ERROR:  duplicate key value violates unique constraint "eh_pkey"
+BEGIN; DELETE FROM eh WHERE id <= 5; SAVEPOINT x; UPDATE eh SET s = 'zz' WHERE id = 6; ROLLBACK TO x;
+SELECT count(*) FROM eh; ROLLBACK;
+ count 
+-------
+  1996
+(1 row)
+
+SELECT count(*), max(s) FILTER (WHERE id = 6) FROM eh;
+ count | max 
+-------+-----
+  2001 | s6
+(1 row)
+
+SELECT id, s FROM eh WHERE id = 2 FOR UPDATE;
+ id | s  
+----+----
+  2 | s2
+(1 row)
+
+COPY (SELECT id, s FROM eh WHERE id < 4 ORDER BY id) TO STDOUT;
+1	s1
+2	s2
+3	s3
+CREATE TABLE eh2 (id int PRIMARY KEY, s text) USING elliva_heap;
+COPY eh2 FROM STDIN;
+-- DDL
+ALTER TABLE eh2 ADD COLUMN c int;
+ALTER TABLE eh2 ADD COLUMN r int DEFAULT 7;
+ALTER TABLE eh2 ALTER COLUMN s TYPE varchar(10);
+ALTER TABLE eh2 DROP COLUMN c;
+SELECT * FROM eh2 ORDER BY id;
+ id |  s  | r 
+----+-----+---
+  1 | one | 7
+  2 | two | 7
+(2 rows)
+
+VACUUM eh;
+VACUUM FULL eh2;
+SELECT * FROM eh2 WHERE id = 1;
+ id |  s  | r 
+----+-----+---
+  1 | one | 7
+(1 row)
+
+ANALYZE eh;
+SELECT reltuples FROM pg_class WHERE relname = 'eh';
+ reltuples 
+-----------
+      2001
+(1 row)
+
+SELECT count(*) AS sample_values_stored FROM pg_stats WHERE tablename = 'eh';
+ sample_values_stored 
+----------------------
+                    0
+(1 row)
+
+-- refused
+CLUSTER eh2 USING eh2_pkey;
+ERROR:  CLUSTER is not supported for elliva_heap tables
+CREATE INDEX CONCURRENTLY eh2_s ON eh2 (s);
+ERROR:  CREATE INDEX CONCURRENTLY is not supported on elliva_heap table "eh2"
+CREATE INDEX eh2_gin ON eh2 USING gin (to_tsvector('simple', s));
+ERROR:  gin indexes are not supported on elliva_heap table "eh2"
+CREATE INDEX eh2_inc ON eh2 (id) INCLUDE (s);
+ERROR:  INCLUDE columns are not supported on elliva_heap table "eh2"
+CREATE TABLE plain_t (id int);
+CREATE INDEX plain_t_e ON plain_t USING elliva_btree (id);
+ERROR:  elliva_btree indexes can only be created on elliva_heap tables
+REINDEX TABLE eh2;
+TRUNCATE eh2;
+INSERT INTO eh2 (id, s) VALUES (9, 'nine');
+SELECT * FROM eh2;
+ id |  s   | r 
+----+------+---
+  9 | nine | 7
+(1 row)
+
+CREATE MATERIALIZED VIEW ehmv USING elliva_heap AS SELECT id, s FROM eh WHERE id < 50;
+REFRESH MATERIALIZED VIEW ehmv;
+SELECT count(*) FROM ehmv;
+ count 
+-------
+    49
+(1 row)
+
+CREATE TEMP TABLE eht (x int PRIMARY KEY) USING elliva_heap;
+INSERT INTO eht SELECT generate_series(1, 10);
+SELECT sum(x) FROM eht WHERE x > 5;
+ sum 
+-----
+  40
+(1 row)
+
+-- no decrypt privilege is needed: access is by table privileges, as with any table
+CREATE ROLE eh_reader;
+GRANT SELECT ON eh TO eh_reader;
+SET ROLE eh_reader;
+SELECT s FROM eh WHERE id = 3;
+ s  
+----
+ s3
+(1 row)
+
+SELECT s FROM eh2;
+ERROR:  permission denied for table eh2
+RESET ROLE;
+REVOKE SELECT ON eh FROM eh_reader;
+DROP ROLE eh_reader;
+-- converting an existing table (indexes and a foreign key pointing at it stay)
+CREATE TABLE acct (id int PRIMARY KEY, owner text UNIQUE, bal numeric);
+CREATE INDEX acct_bal ON acct (bal);
+CREATE TABLE acct_tx (id int PRIMARY KEY, acct_id int REFERENCES acct(id), amt numeric);
+INSERT INTO acct SELECT g, 'owner'||g, g*10 FROM generate_series(1, 300) g;
+INSERT INTO acct_tx SELECT g, (g % 300) + 1, g FROM generate_series(1, 600) g;
+ALTER TABLE acct SET ACCESS METHOD elliva_heap;
+ERROR:  index "acct_pkey" of table "acct" must change type first
+SELECT elliva_tde_heap_encrypt_table('acct');
+ elliva_tde_heap_encrypt_table 
+-------------------------------
+ 
+(1 row)
+
+SELECT * FROM elliva_tde_heap_tables() WHERE table_name = 'acct'::regclass;
+ table_name |   index_name   |  index_type  | keys_encrypted 
+------------+----------------+--------------+----------------
+ acct       | acct_pkey      | elliva_btree | t
+ acct       | acct_owner_key | elliva_btree | t
+ acct       | acct_bal       | elliva_btree | t
+(3 rows)
+
+SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 'acct_bal'::regclass;
+ attname | format_type 
+---------+-------------
+ bal     | bytea
+(1 row)
+
+SET enable_seqscan = off;
+SELECT id, owner, bal FROM acct WHERE owner = 'owner77';
+ id |  owner  | bal 
+----+---------+-----
+ 77 | owner77 | 770
+(1 row)
+
+RESET enable_seqscan;
+INSERT INTO acct_tx VALUES (5000, 9999, 1);
+ERROR:  insert or update on table "acct_tx" violates foreign key constraint "acct_tx_acct_id_fkey"
+DELETE FROM acct WHERE id = 78;
+ERROR:  update or delete on table "acct" violates foreign key constraint "acct_tx_acct_id_fkey" on table "acct_tx"
+INSERT INTO acct VALUES (300, 'x', 0);
+ERROR:  duplicate key value violates unique constraint "acct_pkey"
+ALTER TABLE acct SET ACCESS METHOD heap;
+ERROR:  index "acct_pkey" of table "acct" must change type first
+SELECT elliva_tde_heap_decrypt_table('acct');
+ elliva_tde_heap_decrypt_table 
+-------------------------------
+ 
+(1 row)
+
+SELECT * FROM elliva_tde_heap_tables() WHERE table_name = 'acct'::regclass;
+ table_name | index_name | index_type | keys_encrypted 
+------------+------------+------------+----------------
+(0 rows)
+
+\d acct
+                Table "public.acct"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ id     | integer |           | not null | 
+ owner  | text    |           |          | 
+ bal    | numeric |           |          | 
+Indexes:
+    "acct_pkey" PRIMARY KEY, btree (id)
+    "acct_bal" btree (bal)
+    "acct_owner_key" UNIQUE CONSTRAINT, btree (owner)
+Referenced by:
+    TABLE "acct_tx" CONSTRAINT "acct_tx_acct_id_fkey" FOREIGN KEY (acct_id) REFERENCES acct(id)
+
+SELECT count(*), sum(bal) FROM acct;
+ count |  sum   
+-------+--------
+   300 | 451500
+(1 row)
+
+-- data-key rotation: VACUUM FULL with reencrypt_all re-encrypts rows and index keys
+CREATE TABLE rot (id int PRIMARY KEY, s text) USING elliva_heap;
+INSERT INTO rot SELECT g, 's'||g FROM generate_series(1, 300) g;
+SELECT elliva_tde_rotate_data_key() > 0 AS rotated;
+ rotated 
+---------
+ t
+(1 row)
+
+SELECT max(generation) AS current_gen FROM elliva_tde_data_keys() \gset
+UPDATE rot SET s = s || '!' WHERE id <= 3;
+SELECT generation = :current_gen AS is_current, sum(items) > 0 AS used FROM elliva_tde_heap_generations('rot') GROUP BY 1 ORDER BY 1;
+ is_current | used 
+------------+------
+ f          | t
+ t          | t
+(2 rows)
+
+SET elliva_tde.reencrypt_all = on;
+VACUUM FULL rot;
+RESET elliva_tde.reencrypt_all;
+SELECT generation = :current_gen AS is_current FROM elliva_tde_heap_generations('rot');
+ is_current 
+------------
+ t
+(1 row)
+
+SET enable_seqscan = off;
+SELECT id, s FROM rot WHERE id = 2;
+ id |  s  
+----+-----
+  2 | s2!
+(1 row)
+
+SELECT count(*) FROM rot WHERE s LIKE '%!';
+ count 
+-------
+     3
+(1 row)
+
+RESET enable_seqscan;
+DROP TABLE rot, eh2, plain_t, acct_tx, acct;
+DROP MATERIALIZED VIEW ehmv;

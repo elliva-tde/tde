@@ -1,0 +1,7 @@
+# elliva_tde extension
+comment = 'Elliva transparent data encryption for PostgreSQL'
+default_version = '0.8.2'
+module_pathname = '$libdir/elliva_tde'
+relocatable = false
+schema = public
+superuser = true

@@ -1,0 +1,161 @@
+\set VERBOSITY terse
+-- 0.8: audit log, security officer, HSM provider options, compliance report
+-- earlier tests changed keys: the audit log has records and its chain is intact
+SELECT records > 0 AS has_records, valid, problem FROM elliva_tde_audit_verify();
+ has_records | valid | problem 
+-------------+-------+---------
+ t           | t     | 
+(1 row)
+
+SELECT count(*) > 0 AS has_failed_records FROM elliva_tde_audit_log() WHERE result = 'failed';
+ has_failed_records 
+--------------------
+ t
+(1 row)
+
+-- a successful key operation is recorded with who did it
+SELECT elliva_tde_add_global_key_provider_file('audit-file', '/tmp/elliva_tde_regress/audit-keys');
+ elliva_tde_add_global_key_provider_file 
+-----------------------------------------
+ 
+(1 row)
+
+SELECT elliva_tde_create_key('audit-k1', 'audit-file');
+ elliva_tde_create_key 
+-----------------------
+ 
+(1 row)
+
+SELECT operation, target, result, session_user_name = current_user AS by_me
+  FROM elliva_tde_audit_log() ORDER BY seq DESC LIMIT 1;
+ operation  |       target        | result | by_me 
+------------+---------------------+--------+-------
+ create_key | audit-file/audit-k1 | ok     | t
+(1 row)
+
+-- a failed one too, with the error message
+SELECT elliva_tde_create_key('audit-k1', 'audit-file');
+ERROR:  key "audit-k1" already exists in key provider "audit-file"
+SELECT operation, target, result, detail
+  FROM elliva_tde_audit_log() ORDER BY seq DESC LIMIT 1;
+ operation  |       target        | result |                           detail                           
+------------+---------------------+--------+------------------------------------------------------------
+ create_key | audit-file/audit-k1 | failed | key "audit-k1" already exists in key provider "audit-file"
+(1 row)
+
+-- sequence numbers have no gaps, hashes chain
+SELECT bool_and(seq = rn) AS gapless
+  FROM (SELECT seq, row_number() OVER (ORDER BY seq) AS rn FROM elliva_tde_audit_log()) x;
+ gapless 
+---------
+ t
+(1 row)
+
+SELECT valid FROM elliva_tde_audit_verify();
+ valid 
+-------
+ t
+(1 row)
+
+-- security officer: may manage keys, may not read data
+CREATE ROLE elliva_custodian LOGIN;
+GRANT elliva_tde_security_officer TO elliva_custodian;
+SET ROLE elliva_custodian;
+SELECT allowed, separation_of_duties, reason FROM elliva_tde_key_admin_check();
+ allowed | separation_of_duties | reason 
+---------+----------------------+--------
+ t       | f                    | 
+(1 row)
+
+SELECT elliva_tde_create_key('audit-k2', 'audit-file');
+ elliva_tde_create_key 
+-----------------------
+ 
+(1 row)
+
+SELECT key_name IS NOT NULL AS sees_key FROM elliva_tde_principal_key_info();
+ sees_key 
+----------
+ t
+(1 row)
+
+SELECT count(*) FROM cards;
+ERROR:  permission denied for table cards
+RESET ROLE;
+SELECT operation, target, result, session_user_name = session_user AS session_is_me, current_user_name
+  FROM elliva_tde_audit_log() ORDER BY seq DESC LIMIT 1;
+ operation  |       target        | result | session_is_me | current_user_name 
+------------+---------------------+--------+---------------+-------------------
+ create_key | audit-file/audit-k2 | ok     | t             | elliva_custodian
+(1 row)
+
+-- anyone else: no
+CREATE ROLE elliva_clerk LOGIN;
+SET ROLE elliva_clerk;
+SELECT allowed, reason FROM elliva_tde_key_admin_check();
+ allowed |                            reason                            
+---------+--------------------------------------------------------------
+ f       | must be superuser or a member of elliva_tde_security_officer
+(1 row)
+
+SELECT elliva_tde_create_key('audit-k3', 'audit-file');
+ERROR:  permission denied for function elliva_tde_create_key
+SELECT * FROM elliva_tde_audit_log();
+ERROR:  permission denied for function elliva_tde_audit_log
+RESET ROLE;
+-- HSM provider: options are checked before anything is stored
+SELECT elliva_tde_add_global_key_provider_pkcs11('hsm', 'relative.so', 'TOKEN', 'wrap', '/tmp/pin');
+ERROR:  PKCS#11 module and pin_file paths must be absolute
+SELECT elliva_tde_add_global_key_provider_pkcs11('hsm', '/usr/lib/x.so', 'TO;KEN', 'wrap', '/tmp/pin');
+ERROR:  PKCS#11 provider values must not contain ';' or '='
+SELECT elliva_tde_add_global_key_provider_pkcs11('hsm', '/nonexistent/hsm.so', 'TOKEN', 'wrap', '/tmp/pin');
+ elliva_tde_add_global_key_provider_pkcs11 
+-------------------------------------------
+ 
+(1 row)
+
+SELECT elliva_tde_create_key('k', 'hsm');
+ERROR:  PKCS#11 key provider "hsm": could not load module "/nonexistent/hsm.so": /nonexistent/hsm.so: cannot open shared object file: No such file or directory
+SELECT provider_type, options FROM elliva_tde_list_global_key_providers() WHERE provider_name = 'hsm';
+ provider_type |                              options                              
+---------------+-------------------------------------------------------------------
+ pkcs11        | module=/nonexistent/hsm.so;token=TOKEN;key=wrap;pin_file=/tmp/pin
+(1 row)
+
+SELECT elliva_tde_delete_global_key_provider('hsm');
+ elliva_tde_delete_global_key_provider 
+---------------------------------------
+ 
+(1 row)
+
+-- compliance report
+SELECT area, item, status FROM elliva_tde_compliance_report()
+ WHERE item IN ('principal key', 'principal key rotation', 'principal key reachable',
+                'separation of duties', 'audit log', 'audit log integrity', 'security officers')
+ ORDER BY area, item;
+  area  |          item           | status 
+--------+-------------------------+--------
+ Access | security officers       | INFO
+ Access | separation of duties    | WARN
+ Audit  | audit log               | PASS
+ Audit  | audit log integrity     | PASS
+ Keys   | principal key           | PASS
+ Keys   | principal key reachable | PASS
+ Keys   | principal key rotation  | PASS
+(7 rows)
+
+SELECT count(*) > 15 AS full_report FROM elliva_tde_compliance_report();
+ full_report 
+-------------
+ t
+(1 row)
+
+REVOKE elliva_tde_security_officer FROM elliva_custodian;
+DROP ROLE elliva_custodian;
+DROP ROLE elliva_clerk;
+SELECT elliva_tde_delete_global_key_provider('audit-file');
+ elliva_tde_delete_global_key_provider 
+---------------------------------------
+ 
+(1 row)
+

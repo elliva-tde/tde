@@ -1,0 +1,79 @@
+\set VERBOSITY terse
+SELECT count(*) FROM elliva_tde_relation_keys();
+ count 
+-------
+     0
+(1 row)
+
+SELECT elliva_tde_test_page_encryption('cards');
+ERROR:  relation has no encryption key
+SELECT elliva_tde_create_relation_key('cards');
+ elliva_tde_create_relation_key 
+--------------------------------
+ 
+(1 row)
+
+SELECT elliva_tde_create_relation_key('cards');
+ERROR:  relation already has an encryption key
+SELECT elliva_tde_create_relation_key('cards_pkey');
+ elliva_tde_create_relation_key 
+--------------------------------
+ 
+(1 row)
+
+SELECT count(*) FROM elliva_tde_relation_keys();
+ count 
+-------
+     2
+(1 row)
+
+SELECT k.relfilenode = pg_relation_filenode('cards') AS table_key
+  FROM elliva_tde_relation_keys() k ORDER BY k.relfilenode LIMIT 1;
+ table_key 
+-----------
+ t
+(1 row)
+
+SELECT elliva_tde_test_page_encryption('cards');
+ elliva_tde_test_page_encryption 
+---------------------------------
+ t
+(1 row)
+
+SELECT elliva_tde_test_page_encryption('cards_pkey');
+ elliva_tde_test_page_encryption 
+---------------------------------
+ t
+(1 row)
+
+-- objects without storage are refused
+CREATE VIEW v_cards AS SELECT * FROM cards;
+SELECT elliva_tde_create_relation_key('v_cards');
+ERROR:  "v_cards" has no storage
+-- delete
+CREATE TABLE scratch (x int);
+INSERT INTO scratch VALUES (1);
+SELECT elliva_tde_create_relation_key('scratch');
+ elliva_tde_create_relation_key 
+--------------------------------
+ 
+(1 row)
+
+SELECT elliva_tde_delete_relation_key('scratch');
+ elliva_tde_delete_relation_key 
+--------------------------------
+ t
+(1 row)
+
+SELECT elliva_tde_delete_relation_key('scratch');
+ elliva_tde_delete_relation_key 
+--------------------------------
+ f
+(1 row)
+
+SELECT count(*) FROM elliva_tde_relation_keys();
+ count 
+-------
+     2
+(1 row)
+

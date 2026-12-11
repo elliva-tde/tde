@@ -1,0 +1,15 @@
+\set VERBOSITY terse
+-- extension loads (preloaded via shared_preload_libraries)
+SELECT elliva_tde_version();
+ elliva_tde_version 
+--------------------
+ elliva_tde 0.8.2
+(1 row)
+
+SELECT extension_version, storage_hooks, server_api_version IS NULL AS no_server_api
+  FROM elliva_tde_server_info();
+ extension_version | storage_hooks | no_server_api 
+-------------------+---------------+---------------
+ 0.8.2             | f             | t
+(1 row)
+

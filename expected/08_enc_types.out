@@ -1,0 +1,291 @@
+\set VERBOSITY terse
+-- uses the principal key set in 04/06 (db-key-3 from second-file)
+CREATE TABLE emp (
+  id      int PRIMARY KEY,
+  name    enc_varchar(20),
+  note    enc_text,
+  salary  enc_numeric,
+  age     enc_int4,
+  acct    enc_int8,
+  dob     enc_date,
+  joined  enc_timestamp
+);
+INSERT INTO emp VALUES
+  (1, 'manu',  'likes tea',   85000,    31, 9000000001, '1994-04-12', '2020-01-15 09:30:00'),
+  (2, 'asha',  'likes coffee', 92000.50, 28, 9000000002, '1997-11-02', '2021-06-01 10:00:00'),
+  (3, 'ravi',  NULL,           70000,    45, 9000000003, '1980-02-29', '2018-03-20 18:45:10'),
+  (4, 'meera', '',             '00085000.00', 39, 9000000004, '1986-07-07', '2019-12-31 23:59:59');
+SELECT * FROM emp ORDER BY id;
+ id | name  |     note     |  salary  | age |    acct    |    dob     |          joined          
+----+-------+--------------+----------+-----+------------+------------+--------------------------
+  1 | manu  | likes tea    | 85000    | 31  | 9000000001 | 04-12-1994 | Wed Jan 15 09:30:00 2020
+  2 | asha  | likes coffee | 92000.50 | 28  | 9000000002 | 11-02-1997 | Tue Jun 01 10:00:00 2021
+  3 | ravi  |              | 70000    | 45  | 9000000003 | 02-29-1980 | Tue Mar 20 18:45:10 2018
+  4 | meera |              | 85000.00 | 39  | 9000000004 | 07-07-1986 | Tue Dec 31 23:59:59 2019
+(4 rows)
+
+-- the data key was created on first use
+SELECT elliva_tde_data_key_exists();
+ elliva_tde_data_key_exists 
+----------------------------
+ t
+(1 row)
+
+-- stored values are ciphertext: plaintext not visible, same value encrypts differently
+SELECT position('manu' IN encode(name::bytea, 'escape')) AS plaintext_found FROM emp WHERE id = 1;
+ plaintext_found 
+-----------------
+               0
+(1 row)
+
+SELECT length(name::bytea) AS stored_bytes FROM emp WHERE id = 1;
+ stored_bytes 
+--------------
+           33
+(1 row)
+
+SELECT 'x'::enc_text::bytea = 'x'::enc_text::bytea AS same_ciphertext;
+ same_ciphertext 
+-----------------
+ f
+(1 row)
+
+-- comparisons and filters
+SELECT id FROM emp WHERE name = 'asha';
+ id 
+----
+  2
+(1 row)
+
+SELECT id FROM emp WHERE salary = 85000 ORDER BY id;           -- 85000 and 00085000.00 are equal
+ id 
+----
+  1
+  4
+(2 rows)
+
+SELECT id FROM emp WHERE salary > '80000' ORDER BY salary;
+ id 
+----
+  1
+  4
+  2
+(3 rows)
+
+SELECT id FROM emp WHERE dob < '1990-01-01' ORDER BY dob;
+ id 
+----
+  3
+  4
+(2 rows)
+
+SELECT id FROM emp WHERE joined >= '2020-01-01' ORDER BY joined;
+ id 
+----
+  1
+  2
+(2 rows)
+
+SELECT id FROM emp WHERE age BETWEEN '30' AND '40' ORDER BY id;
+ id 
+----
+  1
+  4
+(2 rows)
+
+SELECT id FROM emp WHERE acct = 9000000003;
+ id 
+----
+  3
+(1 row)
+
+SELECT id FROM emp WHERE note IS NULL;
+ id 
+----
+  3
+(1 row)
+
+SELECT id FROM emp WHERE note = '';
+ id 
+----
+  4
+(1 row)
+
+SELECT id FROM emp ORDER BY name;
+ id 
+----
+  2
+  1
+  4
+  3
+(4 rows)
+
+-- expressions work through the base type
+SELECT name || '!' AS n, upper(name) AS u, salary * 2 AS s2, age + 1 AS a1,
+       dob + 1 AS d1, joined + interval '1 day' AS j1
+  FROM emp WHERE id = 1;
+   n   |  u   |   s2   | a1 |     d1     |            j1            
+-------+------+--------+----+------------+--------------------------
+ manu! | MANU | 170000 | 32 | 04-13-1994 | Thu Jan 16 09:30:00 2020
+(1 row)
+
+SELECT count(*) FROM emp WHERE name LIKE 'm%';
+ count 
+-------
+     2
+(1 row)
+
+SELECT sum(salary), avg(age)::numeric(5,2), min(dob), max(joined) FROM emp;
+    sum    |  avg  |    min     |           max            
+-----------+-------+------------+--------------------------
+ 332000.50 | 35.75 | 02-29-1980 | Tue Jun 01 10:00:00 2021
+(1 row)
+
+-- indexes: B-tree and hash, including unique
+CREATE UNIQUE INDEX emp_name_idx ON emp (name);
+CREATE INDEX emp_salary_hash ON emp USING hash (salary);
+CREATE INDEX emp_dob_idx ON emp (dob);
+SET enable_seqscan = off;
+EXPLAIN (COSTS OFF) SELECT id FROM emp WHERE name = 'ravi';
+                 QUERY PLAN                 
+--------------------------------------------
+ Index Scan using emp_name_idx on emp
+   Index Cond: (name = 'ravi'::enc_varchar)
+(2 rows)
+
+SELECT id FROM emp WHERE name = 'ravi';
+ id 
+----
+  3
+(1 row)
+
+EXPLAIN (COSTS OFF) SELECT id FROM emp WHERE salary = '70000';
+                  QUERY PLAN                   
+-----------------------------------------------
+ Index Scan using emp_salary_hash on emp
+   Index Cond: (salary = '70000'::enc_numeric)
+(2 rows)
+
+SELECT id FROM emp WHERE salary = '70000';
+ id 
+----
+  3
+(1 row)
+
+SELECT id FROM emp WHERE dob > '1990-01-01' ORDER BY dob;
+ id 
+----
+  1
+  2
+(2 rows)
+
+RESET enable_seqscan;
+INSERT INTO emp (id, name) VALUES (5, 'manu');                   -- duplicate in unique index
+ERROR:  duplicate key value violates unique constraint "emp_name_idx"
+-- hash join and merge join agree (numeric 85000 = 85000.00)
+CREATE TABLE bonus (salary enc_numeric, amount int);
+INSERT INTO bonus VALUES ('85000.00', 500), (92000.5, 700);
+SET enable_mergejoin = off; SET enable_nestloop = off;
+SELECT e.id, b.amount FROM emp e JOIN bonus b ON e.salary = b.salary ORDER BY e.id;
+ id | amount 
+----+--------
+  1 |    500
+  2 |    700
+  4 |    500
+(3 rows)
+
+RESET enable_mergejoin; SET enable_hashjoin = off;
+SELECT e.id, b.amount FROM emp e JOIN bonus b ON e.salary = b.salary ORDER BY e.id;
+ id | amount 
+----+--------
+  1 |    500
+  2 |    700
+  4 |    500
+(3 rows)
+
+RESET enable_hashjoin; RESET enable_nestloop;
+-- update, delete
+UPDATE emp SET salary = salary + 1000, note = 'promoted' WHERE id = 3;
+SELECT salary, note FROM emp WHERE id = 3;
+ salary |   note   
+--------+----------
+ 71000  | promoted
+(1 row)
+
+DELETE FROM emp WHERE id = 4;
+SELECT count(*) FROM emp;
+ count 
+-------
+     3
+(1 row)
+
+-- length limit and invalid input
+INSERT INTO emp (id, name) VALUES (6, 'this name is far too long');
+ERROR:  value too long for type enc_varchar(20)
+SELECT 'this name is far too long'::enc_varchar(8);
+ enc_varchar 
+-------------
+ this nam
+(1 row)
+
+SELECT 'abc'::enc_int4;
+ERROR:  invalid input syntax for type integer: "abc" at character 8
+SELECT '2026-02-30'::enc_date;
+ERROR:  date/time field value out of range: "2026-02-30" at character 8
+SELECT '99999999999'::enc_int4;
+ERROR:  value "99999999999" is out of range for type integer at character 8
+-- dates do not depend on DateStyle
+SET datestyle = 'SQL, DMY';
+SELECT dob, joined FROM emp WHERE id = 1;
+    dob     |       joined        
+------------+---------------------
+ 12/04/1994 | 15/01/2020 09:30:00
+(1 row)
+
+INSERT INTO emp (id, dob) VALUES (7, '05/06/2001');
+RESET datestyle;
+SELECT dob FROM emp WHERE id = 7;
+    dob     
+------------
+ 06-05-2001
+(1 row)
+
+-- convert an existing plain column
+CREATE TABLE cust (id int, pan varchar(19));
+INSERT INTO cust VALUES (1, '4111-1111-1111-1111'), (2, '5500-0000-0000-0004');
+ALTER TABLE cust ALTER COLUMN pan TYPE enc_varchar(19) USING pan::enc_varchar(19);
+SELECT * FROM cust ORDER BY id;
+ id |         pan         
+----+---------------------
+  1 | 4111-1111-1111-1111
+  2 | 5500-0000-0000-0004
+(2 rows)
+
+SELECT id FROM cust WHERE pan = '5500-0000-0000-0004';
+ id 
+----
+  2
+(1 row)
+
+-- COPY round trip
+COPY (SELECT id, name, salary FROM emp ORDER BY id) TO STDOUT;
+1	manu	85000
+2	asha	92000.50
+3	ravi	71000
+7	\N	\N
+CREATE TABLE emp_copy (id int, name enc_varchar(20), salary enc_numeric);
+COPY emp_copy FROM STDIN;
+SELECT * FROM emp_copy ORDER BY id;
+ id | name | salary 
+----+------+--------
+ 10 | zara | 55000
+ 11 |      | 1.5
+(2 rows)
+
+-- tampering and type confusion are detected
+SELECT overlay(note::bytea PLACING '\x00'::bytea FROM 20 FOR 1)::enc_text FROM emp WHERE id = 1;
+ERROR:  enc_text value failed authentication
+SELECT (name::bytea)::enc_text FROM emp WHERE id = 1;
+ERROR:  enc_text value failed authentication
+SELECT '\x0102'::bytea::enc_text;
+ERROR:  invalid enc_text value

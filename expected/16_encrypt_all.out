@@ -1,0 +1,85 @@
+\set VERBOSITY terse
+-- every new table becomes elliva_heap
+SET elliva_tde.encrypt_all_tables = on;
+CREATE TABLE ea1 (id int PRIMARY KEY, s text);
+CREATE TABLE ea2 (id int) USING heap;
+ERROR:  tables must use elliva_heap: elliva_tde.encrypt_all_tables is on
+CREATE TABLE ea3 AS SELECT 1 AS x;
+SELECT 2 AS y INTO ea4;
+CREATE MATERIALIZED VIEW ea5 AS SELECT 1 AS x;
+CREATE TABLE ea6 (id int, k int) PARTITION BY RANGE (k);
+CREATE TABLE ea6_1 PARTITION OF ea6 FOR VALUES FROM (0) TO (10);
+CREATE TEMP TABLE ea7 (x int);
+CREATE SCHEMA ea_s CREATE TABLE ea8 (x int);
+SET default_table_access_method = heap;
+CREATE TABLE ea9 (x int);
+RESET default_table_access_method;
+SELECT c.relname, a.amname FROM pg_class c JOIN pg_am a ON a.oid = c.relam
+ WHERE c.relname IN ('ea1','ea3','ea4','ea5','ea6_1','ea7','ea8','ea9') ORDER BY 1;
+ relname |   amname    
+---------+-------------
+ ea1     | elliva_heap
+ ea3     | elliva_heap
+ ea4     | elliva_heap
+ ea5     | elliva_heap
+ ea6_1   | elliva_heap
+ ea7     | elliva_heap
+ ea8     | elliva_heap
+ ea9     | elliva_heap
+(8 rows)
+
+\d ea1
+                Table "public.ea1"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ id     | integer |           | not null | 
+ s      | text    |           |          | 
+Indexes:
+    "ea1_pkey" PRIMARY KEY, elliva_btree (id)
+
+ALTER TABLE ea1 SET ACCESS METHOD heap;
+ERROR:  tables must use elliva_heap: elliva_tde.encrypt_all_tables is on
+SELECT elliva_tde_heap_decrypt_table('ea1');
+ERROR:  tables must use elliva_heap: elliva_tde.encrypt_all_tables is on
+RESET elliva_tde.encrypt_all_tables;
+-- converting a whole database
+CREATE TABLE ep1 (id int PRIMARY KEY, s text);
+CREATE INDEX ON ep1 (s);
+INSERT INTO ep1 SELECT g, 's' || g FROM generate_series(1, 100) g;
+CREATE TABLE ep2 (id int, doc text);
+CREATE INDEX ep2_gin ON ep2 USING gin (to_tsvector('simple', doc));
+SELECT table_name, access_method FROM elliva_tde_unencrypted_tables()
+ WHERE table_name::text LIKE 'ep%' ORDER BY 1;
+ table_name | access_method 
+------------+---------------
+ ep1        | heap
+ ep2        | heap
+(2 rows)
+
+SELECT table_name, status, detail FROM elliva_tde_encrypt_database()
+ WHERE table_name::text LIKE 'ep%' ORDER BY 1;
+ table_name |  status   |                                detail                                
+------------+-----------+----------------------------------------------------------------------
+ ep1        | encrypted | 
+ ep2        | skipped   | index ep2_gin (gin) would store plain values on an elliva_heap table
+(2 rows)
+
+SELECT table_name, access_method FROM elliva_tde_unencrypted_tables()
+ WHERE table_name::text LIKE 'ep%' ORDER BY 1;
+ table_name | access_method 
+------------+---------------
+ ep2        | heap
+(1 row)
+
+SET enable_seqscan = off;
+SELECT id FROM ep1 WHERE s = 's42';
+ id 
+----
+ 42
+(1 row)
+
+RESET enable_seqscan;
+DROP TABLE ea1, ea3, ea4, ea6, ea9, ep1, ep2;
+DROP MATERIALIZED VIEW ea5;
+DROP SCHEMA ea_s CASCADE;
+NOTICE:  drop cascades to table ea_s.ea8

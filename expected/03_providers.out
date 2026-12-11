@@ -1,0 +1,40 @@
+\set VERBOSITY terse
+SELECT * FROM elliva_tde_list_global_key_providers();
+ provider_name | provider_type | options 
+---------------+---------------+---------
+(0 rows)
+
+SELECT elliva_tde_add_global_key_provider_file('local-file', '/tmp/elliva_tde_regress/keys');
+ elliva_tde_add_global_key_provider_file 
+-----------------------------------------
+ 
+(1 row)
+
+-- errors
+SELECT elliva_tde_add_global_key_provider_file('local-file', '/tmp/elliva_tde_regress/other');
+ERROR:  key provider "local-file" already exists
+SELECT elliva_tde_add_global_key_provider_file('rel-path', 'keys/relative');
+ERROR:  key file path must be absolute: "keys/relative"
+SELECT elliva_tde_add_global_key_provider_file('bad name!', '/tmp/x');
+ERROR:  invalid key provider name "bad name!"
+SELECT elliva_tde_add_global_key_provider_file('', '/tmp/x');
+ERROR:  invalid key provider name ""
+SELECT * FROM elliva_tde_list_global_key_providers();
+ provider_name | provider_type |           options            
+---------------+---------------+------------------------------
+ local-file    | file          | /tmp/elliva_tde_regress/keys
+(1 row)
+
+-- keys
+SELECT elliva_tde_create_key('db-key-1', 'local-file');
+ elliva_tde_create_key 
+-----------------------
+ 
+(1 row)
+
+SELECT elliva_tde_create_key('db-key-1', 'local-file');
+ERROR:  key "db-key-1" already exists in key provider "local-file"
+SELECT elliva_tde_create_key('db-key-2', 'no-such-provider');
+ERROR:  key provider "no-such-provider" does not exist
+SELECT elliva_tde_create_key('bad/key', 'local-file');
+ERROR:  invalid key name "bad/key"

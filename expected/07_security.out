@@ -1,0 +1,30 @@
+\set VERBOSITY terse
+CREATE ROLE elliva_app LOGIN;
+GRANT SELECT ON cards TO elliva_app;
+SET ROLE elliva_app;
+SELECT count(*) FROM cards;
+ count 
+-------
+   500
+(1 row)
+
+SELECT * FROM elliva_tde_list_global_key_providers();
+ERROR:  permission denied for function elliva_tde_list_global_key_providers
+SELECT elliva_tde_add_global_key_provider_file('evil', '/tmp/evil');
+ERROR:  permission denied for function elliva_tde_add_global_key_provider_file
+SELECT elliva_tde_set_principal_key('db-key-3', 'second-file');
+ERROR:  permission denied for function elliva_tde_set_principal_key
+SELECT * FROM elliva_tde_principal_key_info();
+ERROR:  permission denied for function elliva_tde_principal_key_info
+SELECT elliva_tde_test_page_encryption('cards');
+ERROR:  permission denied for function elliva_tde_test_page_encryption
+-- harmless information stays available
+SELECT elliva_tde_version();
+ elliva_tde_version 
+--------------------
+ elliva_tde 0.8.2
+(1 row)
+
+RESET ROLE;
+DROP OWNED BY elliva_app;
+DROP ROLE elliva_app;

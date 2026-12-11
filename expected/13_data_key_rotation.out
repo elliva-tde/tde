@@ -1,0 +1,187 @@
+\set VERBOSITY terse
+-- data-key generations: generation 0 exists after the first encrypted value
+SELECT generation, is_current FROM elliva_tde_data_keys() ORDER BY 1;
+ generation | is_current 
+------------+------------
+          0 | t
+(1 row)
+
+CREATE TABLE dk (id int PRIMARY KEY, ssn enc_text, amount enc_numeric, born enc_date);
+CREATE INDEX dk_ssn_hash ON dk USING hash (ssn);
+INSERT INTO dk SELECT g, 'ssn-' || g, g * 10.5, date '2000-01-01' + g FROM generate_series(1, 20) g;
+SELECT elliva_tde_key_generation(ssn) AS gen, count(*) FROM dk GROUP BY 1;
+ gen | count 
+-----+-------
+   0 |    20
+(1 row)
+
+-- rotate: new values use generation 1, old ones stay readable
+SELECT elliva_tde_rotate_data_key();
+ elliva_tde_rotate_data_key 
+----------------------------
+                          1
+(1 row)
+
+SELECT generation, is_current FROM elliva_tde_data_keys() ORDER BY 1;
+ generation | is_current 
+------------+------------
+          0 | f
+          1 | t
+(2 rows)
+
+INSERT INTO dk VALUES (21, 'ssn-21', 220.5, date '2000-01-22');
+SELECT elliva_tde_key_generation(ssn) AS gen, count(*) FROM dk GROUP BY 1 ORDER BY 1;
+ gen | count 
+-----+-------
+   0 |    20
+   1 |     1
+(2 rows)
+
+SELECT id, ssn, amount, born FROM dk WHERE id IN (1, 21) ORDER BY id;
+ id |  ssn   | amount |    born    
+----+--------+--------+------------
+  1 | ssn-1  | 10.5   | 01-02-2000
+ 21 | ssn-21 | 220.5  | 01-22-2000
+(2 rows)
+
+-- equality and the hash index work across generations (HMAC key is generation 0)
+SET enable_seqscan = off;
+SELECT id FROM dk WHERE ssn = 'ssn-7'::enc_text;
+ id 
+----
+  7
+(1 row)
+
+SELECT id FROM dk WHERE ssn = 'ssn-21'::enc_text;
+ id 
+----
+ 21
+(1 row)
+
+RESET enable_seqscan;
+SELECT count(*) FROM dk WHERE amount > 100::numeric::enc_numeric;
+ count 
+-------
+    12
+(1 row)
+
+-- generation 0 cannot be deleted; the current generation cannot be retired
+SELECT elliva_tde_retire_data_key(0);
+ERROR:  data key generation 0 cannot be retired
+SELECT elliva_tde_retire_data_key(1);
+ERROR:  data key generation 1 is the current generation
+-- old generation still in use
+SELECT elliva_tde_rotate_data_key();
+ elliva_tde_rotate_data_key 
+----------------------------
+                          2
+(1 row)
+
+SELECT elliva_tde_retire_data_key(1);
+ERROR:  data key generation 1 is still used by dk.ssn (1 rows), dk.amount (1 rows), dk.born (1 rows)
+-- re-encrypt the database, then retire generation 1
+SELECT rel, rows_rewritten FROM elliva_tde_reencrypt_database() WHERE rel = 'dk'::regclass;
+ rel | rows_rewritten 
+-----+----------------
+ dk  |             21
+(1 row)
+
+SELECT elliva_tde_key_generation(ssn) AS gen, count(*) FROM dk GROUP BY 1 ORDER BY 1;
+ gen | count 
+-----+-------
+   2 |    21
+(1 row)
+
+SELECT elliva_tde_retire_data_key(1);
+ elliva_tde_retire_data_key 
+----------------------------
+ t
+(1 row)
+
+SELECT generation, is_current FROM elliva_tde_data_keys() ORDER BY 1;
+ generation | is_current 
+------------+------------
+          0 | f
+          2 | t
+(2 rows)
+
+-- a new session sees the same generations and still reads everything
+\c
+SELECT generation, is_current FROM elliva_tde_data_keys() ORDER BY 1;
+ generation | is_current 
+------------+------------
+          0 | f
+          2 | t
+(2 rows)
+
+SELECT id, ssn, amount FROM dk WHERE ssn = 'ssn-21'::enc_text;
+ id |  ssn   | amount 
+----+--------+--------
+ 21 | ssn-21 | 220.5
+(1 row)
+
+SELECT count(*), sum(amount::numeric) FROM dk;
+ count |  sum   
+-------+--------
+    21 | 2425.5
+(1 row)
+
+-- non-superusers cannot rotate
+CREATE ROLE dk_user;
+SET ROLE dk_user;
+SELECT elliva_tde_rotate_data_key();
+ERROR:  permission denied for function elliva_tde_rotate_data_key
+RESET ROLE;
+DROP ROLE dk_user;
+-- key cache
+SELECT enabled, entries > 0 AS has_entries FROM elliva_tde_key_cache_info();
+ enabled | has_entries 
+---------+-------------
+ t       | t
+(1 row)
+
+SELECT provider_calls AS calls_before FROM elliva_tde_key_cache_info() \gset
+\c
+SELECT count(*) FROM dk;
+ count 
+-------
+    21
+(1 row)
+
+SELECT ssn FROM dk WHERE id = 3;
+  ssn  
+-------
+ ssn-3
+(1 row)
+
+SELECT provider_calls = :calls_before AS no_new_provider_call FROM elliva_tde_key_cache_info();
+ no_new_provider_call 
+----------------------
+ t
+(1 row)
+
+SELECT elliva_tde_key_cache_reset();
+ elliva_tde_key_cache_reset 
+----------------------------
+ 
+(1 row)
+
+SELECT entries FROM elliva_tde_key_cache_info();
+ entries 
+---------
+       0
+(1 row)
+
+\c
+SELECT ssn FROM dk WHERE id = 4;
+  ssn  
+-------
+ ssn-4
+(1 row)
+
+SELECT provider_calls = :calls_before + 1 AS one_provider_call FROM elliva_tde_key_cache_info();
+ one_provider_call 
+-------------------
+ t
+(1 row)
+

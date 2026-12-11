@@ -1,0 +1,25 @@
+\set VERBOSITY terse
+SELECT test, passed FROM elliva_tde_selftest();
+                          test                           | passed 
+---------------------------------------------------------+--------
+ aes-256-gcm known answer (NIST test case 14)            | t
+ aes-256-xts known answer                                | t
+ page round trip (8 KB, header in clear)                 | t
+ key wrap round trip                                     | t
+ key wrap rejects wrong relation (AAD)                   | t
+ key wrap rejects tampered key                           | t
+ module: page encrypt/decrypt round trip                 | t
+ module: page header left in clear text                  | t
+ module: same data in another block encrypts differently | t
+ module: in-place encryption matches                     | t
+ module: key wrap/unwrap round trip                      | t
+ module: key unwrap rejects wrong AAD                    | t
+ module: key unwrap rejects wrong key                    | t
+(13 rows)
+
+SELECT count(*) FILTER (WHERE NOT passed) AS failures FROM elliva_tde_selftest();
+ failures 
+----------
+        0
+(1 row)
+
