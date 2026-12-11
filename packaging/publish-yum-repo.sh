@@ -40,5 +40,6 @@ enabled=1
 gpgcheck=1
 repo_gpgcheck=1
 gpgkey=$BASEURL/RPM-GPG-KEY-elliva
+skip_if_unavailable=1
 REPOFILE
 echo "== repository updated in $REPO; now: cd $REPO && git add -A && git commit -m 'elliva_tde RPMs' && git push"
