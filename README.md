@@ -35,6 +35,39 @@ installation: `docs/runbook.md`.
 | 0.9 | Dual control (2 of N) for key changes, FIPS 140-3 mode, key-rotation policy and alerts | next |
 | 1.0 | Hardening, performance work, RPM packages, documentation | |
 
+## Install with yum / dnf
+
+For RHEL, Rocky Linux, AlmaLinux, Oracle Linux and CentOS Stream 8, 9 and 10
+(x86_64) with PostgreSQL 18 from the official PostgreSQL (PGDG) repository:
+
+```bash
+# 1. PostgreSQL repository (skip if PostgreSQL 18 is already installed from PGDG)
+sudo dnf install -y https://download.postgresql.org/pub/repos/yum/reporpms/EL-$(rpm -E %rhel)-x86_64/pgdg-redhat-repo-latest.noarch.rpm
+
+# 2. Elliva repository
+sudo curl -o /etc/yum.repos.d/elliva-tde.repo https://elliva-tde.github.io/yum/elliva-tde.repo
+
+# 3. Install (the first install asks once to import the Elliva signing key: answer y)
+sudo dnf install elliva_tde_18
+```
+
+The package installs into `/usr/pgsql-18`: the extension, its SQL files, and the
+tools (`elliva-encrypt-instance.sh`, `elliva-backup.sh`, `elliva_crypt`, ...) in
+`/usr/pgsql-18/bin`. Then load it into PostgreSQL:
+
+```bash
+# postgresql.conf
+shared_preload_libraries = 'elliva_tde'       # keep any existing entries, comma-separated
+
+sudo systemctl restart postgresql-18
+psql -c "CREATE EXTENSION elliva_tde;"
+```
+
+Next steps (key provider, keys, encrypting tables): `docs/runbook.md`.
+Packages are signed; the repository is at https://elliva-tde.github.io/yum.
+To build from source instead, see "Testing" below and `docs/runbook.md`.
+Maintainers: building and publishing the packages is described in `packaging/README.md`.
+
 ## What is and is not encrypted
 
 | Encrypted | Not encrypted |
