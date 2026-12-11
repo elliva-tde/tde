@@ -1,7 +1,7 @@
 # elliva_tde
 
 Data encryption for **community PostgreSQL**, by Elliva Software Consulting
-([ellivainc.com](https://ellivainc.com)). Open source under the PostgreSQL Licence.
+([ellivainc.com](https://ellivainc.com)).
 
 > **Status: 0.8.2 preview.** All 265 automated tests pass on PostgreSQL 16. Before
 > production, run the test suites on your own PostgreSQL version (18 is the target) and
