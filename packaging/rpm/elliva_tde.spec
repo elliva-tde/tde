@@ -39,12 +39,12 @@ Support: Elliva Software Consulting, https://ellivainc.com
 %setup -q -n %{sname}-%{version}
 
 %build
-PATH=%{pginstdir}/bin:$PATH %{__make} PG_CONFIG=%{pginstdir}/bin/pg_config with_llvm=no %{?_smp_mflags}
+PATH=%{pginstdir}/bin:$PATH %{__make} PG_CONFIG=%{pginstdir}/bin/pg_config with_llvm=no enable_rpath=no %{?_smp_mflags}
 
 %install
 %{__rm} -rf %{buildroot}
 %{__mkdir_p} %{buildroot}%{pginstdir}/bin
-PATH=%{pginstdir}/bin:$PATH %{__make} PG_CONFIG=%{pginstdir}/bin/pg_config with_llvm=no DESTDIR=%{buildroot} install
+PATH=%{pginstdir}/bin:$PATH %{__make} PG_CONFIG=%{pginstdir}/bin/pg_config with_llvm=no enable_rpath=no DESTDIR=%{buildroot} install
 
 %post
 echo "elliva_tde installed. Next: add elliva_tde to shared_preload_libraries and restart"
